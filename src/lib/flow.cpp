@@ -107,6 +107,118 @@ void wrap_resolve_flats_lcat_weights(py::array_t<float> weight) {
   resolve_flats_lcat_weights(weight.mutable_data(), count);
 }
 
+void wrap_edgeset_mask_targets(py::array_t<uint8_t> bitmap,
+                               py::array_t<uint8_t> mask) {
+  int order = bitmap.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {bitmap.shape(0), bitmap.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = bitmap.shape(1);
+    dims[1] = bitmap.shape(0);
+  }
+
+  edgeset_mask_targets(bitmap.mutable_data(), mask.mutable_data(), dims, order);
+}
+
+void wrap_flow_routing_mfd_directions_f32(py::array_t<uint8_t> direction,
+                                          py::array_t<float> dem) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {dem.shape(0), dem.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = dem.shape(1);
+    dims[1] = dem.shape(0);
+  }
+
+  flow_routing_mfd_directions_f32(direction.mutable_data(), dem.mutable_data(),
+                                  dims, order);
+}
+
+void wrap_flow_routing_mfd_directions_f64(py::array_t<uint8_t> direction,
+                                          py::array_t<double> dem) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {dem.shape(0), dem.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = dem.shape(1);
+    dims[1] = dem.shape(0);
+  }
+
+  flow_routing_mfd_directions_f64(direction.mutable_data(), dem.mutable_data(),
+                                  dims, order);
+}
+
+void wrap_flow_routing_mfd_weights_f32(py::array_t<float> weight,
+                                       py::array_t<uint8_t> direction,
+                                       py::array_t<float> dem, float cellsize,
+                                       float min_slope) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {dem.shape(0), dem.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = dem.shape(1);
+    dims[1] = dem.shape(0);
+  }
+
+  flow_routing_mfd_weights_f32(weight.mutable_data(), direction.mutable_data(),
+                               dem.mutable_data(), cellsize, min_slope, dims,
+                               order);
+}
+
+void wrap_flow_routing_mfd_weights_f64(py::array_t<float> weight,
+                                       py::array_t<uint8_t> direction,
+                                       py::array_t<double> dem, double cellsize,
+                                       double min_slope) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {dem.shape(0), dem.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = dem.shape(1);
+    dims[1] = dem.shape(0);
+  }
+
+  flow_routing_mfd_weights_f64(weight.mutable_data(), direction.mutable_data(),
+                               dem.mutable_data(), cellsize, min_slope, dims,
+                               order);
+}
+
+void wrap_flow_routing_mfd_freeman_weights_f32(py::array_t<float> weight,
+                                               py::array_t<uint8_t> direction,
+                                               py::array_t<float> dem,
+                                               float cellsize, float min_slope,
+                                               float exponent) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {dem.shape(0), dem.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = dem.shape(1);
+    dims[1] = dem.shape(0);
+  }
+
+  flow_routing_mfd_freeman_weights_f32(
+      weight.mutable_data(), direction.mutable_data(), dem.mutable_data(),
+      cellsize, min_slope, exponent, dims, order);
+}
+
+void wrap_flow_routing_mfd_freeman_weights_f64(py::array_t<float> weight,
+                                               py::array_t<uint8_t> direction,
+                                               py::array_t<double> dem,
+                                               double cellsize,
+                                               double min_slope,
+                                               double exponent) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {dem.shape(0), dem.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = dem.shape(1);
+    dims[1] = dem.shape(0);
+  }
+
+  flow_routing_mfd_freeman_weights_f64(
+      weight.mutable_data(), direction.mutable_data(), dem.mutable_data(),
+      cellsize, min_slope, exponent, dims, order);
+}
+
 PYBIND11_MODULE(_flow, m) {
   m.def("edgeset_count", &wrap_edgeset_count);
   m.def("edgeset_scan", &wrap_edgeset_scan);
@@ -117,4 +229,15 @@ PYBIND11_MODULE(_flow, m) {
   m.def("flow_routing_d8_weights", &wrap_flow_routing_d8_weights);
   m.def("resolve_flats_lcat", &wrap_resolve_flats_lcat);
   m.def("resolve_flats_lcat_weights", &wrap_resolve_flats_lcat_weights);
+  m.def("edgeset_mask_targets", &wrap_edgeset_mask_targets);
+  m.def("flow_routing_mfd_directions_f32",
+        &wrap_flow_routing_mfd_directions_f32);
+  m.def("flow_routing_mfd_directions_f64",
+        &wrap_flow_routing_mfd_directions_f64);
+  m.def("flow_routing_mfd_weights_f32", &wrap_flow_routing_mfd_weights_f32);
+  m.def("flow_routing_mfd_weights_f64", &wrap_flow_routing_mfd_weights_f64);
+  m.def("flow_routing_mfd_freeman_weights_f32",
+        &wrap_flow_routing_mfd_freeman_weights_f32);
+  m.def("flow_routing_mfd_freeman_weights_f64",
+        &wrap_flow_routing_mfd_freeman_weights_f64);
 }

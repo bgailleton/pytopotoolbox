@@ -153,6 +153,45 @@ def test_fillsinks_order(order_dems, hybrid, bc):
     assert topo.validate_alignment(cdem, cfilled)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_priority_flood(wide_dem, dtype):
+    dem = np.asarray(wide_dem.z, dtype=dtype)
+    bc = np.zeros(dem.shape, dtype=np.uint8)
+    bc[[0, -1], :] = 1
+    bc[:, [0, -1]] = 1
+
+    filled = np.zeros_like(dem)
+    stack = np.zeros(dem.size, dtype=np.int64)
+    heap = np.zeros(dem.size, dtype=np.int64)
+    back = np.zeros(dem.size, dtype=np.int64)
+
+    priority_flood = (topo._grid.priority_flood_f32 if dtype == np.float32
+                      else topo._grid.priority_flood_f64)
+    count = priority_flood(filled, stack, heap, back, dem, bc, 0.0,
+                           wide_dem.dims)
+
+    assert count == dem.size
+    assert np.array_equal(np.sort(stack), np.arange(dem.size))
+    assert np.all(filled >= dem)
+
+    # Every interior pixel should have a strictly lower neighbor
+    padded = np.pad(filled, 1, constant_values=np.inf)
+    lowest = np.full(dem.shape, np.inf)
+    for di in (-1, 0, 1):
+        for dj in (-1, 0, 1):
+            if di == 0 and dj == 0:
+                continue
+            lowest = np.minimum(lowest, padded[1 + di:1 + di + dem.shape[0],
+                                               1 + dj:1 + dj + dem.shape[1]])
+    assert np.all(lowest[bc == 0] < filled[bc == 0])
+
+    # The stack is optional
+    filled_nostack = np.zeros_like(dem)
+    priority_flood(filled_nostack, None, heap, back, dem, bc, 0.0,
+                   wide_dem.dims)
+    assert np.array_equal(filled, filled_nostack)
+
+
 def test_identifyflats(square_dem, wide_dem, tall_dem):
     # TODO: add more tests
     for dem in [square_dem, wide_dem, tall_dem]:

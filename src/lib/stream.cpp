@@ -219,6 +219,79 @@ void wrap_traverse_down_f32_add_mul(py::array_t<float> output,
                             target_ptr, edge_count);
 }
 
+void wrap_traverse_down_f64_add_mul(py::array_t<double> output,
+                                    py::array_t<double> input,
+                                    py::array_t<ptrdiff_t> source,
+                                    py::array_t<ptrdiff_t> target) {
+  double *output_ptr = output.mutable_data();
+  double *input_ptr = input.mutable_data();
+  ptrdiff_t *source_ptr = source.mutable_data();
+  ptrdiff_t *target_ptr = target.mutable_data();
+
+  ptrdiff_t edge_count = source.size();
+
+  traverse_down_f64_add_mul(output_ptr, input_ptr, source_ptr, target_ptr,
+                            edge_count);
+}
+
+void wrap_traverse_up_f32_add_mul(py::array_t<float> output,
+                                  py::array_t<float> input,
+                                  py::array_t<ptrdiff_t> source,
+                                  py::array_t<ptrdiff_t> target) {
+  float *output_ptr = output.mutable_data();
+  float *input_ptr = input.mutable_data();
+  ptrdiff_t *source_ptr = source.mutable_data();
+  ptrdiff_t *target_ptr = target.mutable_data();
+
+  ptrdiff_t edge_count = source.size();
+
+  traverse_up_f32_add_mul(output_ptr, input_ptr, source_ptr, target_ptr,
+                          edge_count);
+}
+
+void wrap_traverse_up_f64_add_mul(py::array_t<double> output,
+                                  py::array_t<double> input,
+                                  py::array_t<ptrdiff_t> source,
+                                  py::array_t<ptrdiff_t> target) {
+  double *output_ptr = output.mutable_data();
+  double *input_ptr = input.mutable_data();
+  ptrdiff_t *source_ptr = source.mutable_data();
+  ptrdiff_t *target_ptr = target.mutable_data();
+
+  ptrdiff_t edge_count = source.size();
+
+  traverse_up_f64_add_mul(output_ptr, input_ptr, source_ptr, target_ptr,
+                          edge_count);
+}
+
+void wrap_edgelist_max_f32(py::array_t<float> output,
+                           py::array_t<int64_t> idx,
+                           py::array_t<float> input,
+                           py::array_t<ptrdiff_t> source) {
+  float *output_ptr = output.mutable_data();
+  int64_t *idx_ptr = idx.mutable_data();
+  float *input_ptr = input.mutable_data();
+  ptrdiff_t *source_ptr = source.mutable_data();
+
+  ptrdiff_t edge_count = source.size();
+
+  edgelist_max_f32(output_ptr, idx_ptr, input_ptr, source_ptr, edge_count);
+}
+
+void wrap_edgelist_max_f64(py::array_t<double> output,
+                           py::array_t<int64_t> idx,
+                           py::array_t<double> input,
+                           py::array_t<ptrdiff_t> source) {
+  double *output_ptr = output.mutable_data();
+  int64_t *idx_ptr = idx.mutable_data();
+  double *input_ptr = input.mutable_data();
+  ptrdiff_t *source_ptr = source.mutable_data();
+
+  ptrdiff_t edge_count = source.size();
+
+  edgelist_max_f64(output_ptr, idx_ptr, input_ptr, source_ptr, edge_count);
+}
+
 void wrap_traverse_down_f32_strahler(py::array_t<float> output,
                                      py::array_t<float> input,
                                      py::array_t<ptrdiff_t> source,
@@ -361,8 +434,13 @@ PYBIND11_MODULE(_stream, m) {
   m.def("traverse_up_f32_max_mul_arg", &wrap_traverse_up_f32_max_mul_arg);
   m.def("traverse_down_f32_min_add", &wrap_traverse_down_f32_min_add);
   m.def("traverse_down_f32_add_mul", &wrap_traverse_down_f32_add_mul);
+  m.def("traverse_down_f64_add_mul", &wrap_traverse_down_f64_add_mul);
+  m.def("traverse_up_f32_add_mul", &wrap_traverse_up_f32_add_mul);
+  m.def("traverse_up_f64_add_mul", &wrap_traverse_up_f64_add_mul);
   m.def("traverse_down_f32_strahler", &wrap_traverse_down_f32_strahler);
   m.def("edgelist_degree", &wrap_edgelist_degree);
+  m.def("edgelist_max_f32", &wrap_edgelist_max_f32);
+  m.def("edgelist_max_f64", &wrap_edgelist_max_f64);
   m.def("propagatevaluesupstream_f32", &wrap_propagatevaluesupstream_f32);
   m.def("propagatevaluesupstream_f64", &wrap_propagatevaluesupstream_f64);
   m.def("propagatevaluesupstream_u8", &wrap_propagatevaluesupstream_u8);

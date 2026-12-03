@@ -9,7 +9,9 @@ extern "C" {
 
 #include <pybind11/pybind11.h>
 #include <pybind11/numpy.h>
+#include <pybind11/stl.h>
 #include <cstdlib>
+#include <optional>
 
 namespace py = pybind11;
 
@@ -47,6 +49,62 @@ void wrap_fillsinks_hybrid(py::array_t<float> output,
     std::array<ptrdiff_t, 2> dims_array = {std::get<0>(dims), std::get<1>(dims)};
     ptrdiff_t *dims_ptr = dims_array.data();
     fillsinks_hybrid(output_ptr, queue_ptr, dem_ptr, bc_ptr, dims_ptr);
+}
+
+// wrap_priority_flood_f32/_f64:
+// Parameters:
+//   output: A NumPy array to store the filled DEM.
+//   stack: An optional NumPy array to store the order in which pixels
+//          are visited. None if not needed.
+//   heap, back: NumPy arrays used as workspace by the priority queue.
+//   dem: A NumPy array representing the digital elevation model.
+//   bc: A NumPy array of boundary conditions.
+//   epsilon: The elevation increment added to filled pixels.
+//   dims: A tuple containing the number of rows and columns.
+// Returns the number of visited pixels.
+
+ptrdiff_t wrap_priority_flood_f32(py::array_t<float> output,
+                                  std::optional<py::array_t<ptrdiff_t>> stack,
+                                  py::array_t<ptrdiff_t> heap,
+                                  py::array_t<ptrdiff_t> back,
+                                  py::array_t<float> dem,
+                                  py::array_t<uint8_t> bc,
+                                  float epsilon,
+                                  std::tuple<ptrdiff_t, ptrdiff_t> dims){
+
+    float *output_ptr = output.mutable_data();
+    ptrdiff_t *stack_ptr = stack ? stack->mutable_data() : nullptr;
+    ptrdiff_t *heap_ptr = heap.mutable_data();
+    ptrdiff_t *back_ptr = back.mutable_data();
+    float *dem_ptr = dem.mutable_data();
+    uint8_t *bc_ptr = bc.mutable_data();
+
+    std::array<ptrdiff_t, 2> dims_array = {std::get<0>(dims), std::get<1>(dims)};
+    ptrdiff_t *dims_ptr = dims_array.data();
+    return priority_flood_f32(output_ptr, stack_ptr, heap_ptr, back_ptr,
+                              dem_ptr, bc_ptr, epsilon, dims_ptr);
+}
+
+ptrdiff_t wrap_priority_flood_f64(py::array_t<double> output,
+                                  std::optional<py::array_t<ptrdiff_t>> stack,
+                                  py::array_t<ptrdiff_t> heap,
+                                  py::array_t<ptrdiff_t> back,
+                                  py::array_t<double> dem,
+                                  py::array_t<uint8_t> bc,
+                                  double epsilon,
+                                  std::tuple<ptrdiff_t, ptrdiff_t> dims){
+
+    double *output_ptr = output.mutable_data();
+    ptrdiff_t *stack_ptr = stack ? stack->mutable_data() : nullptr;
+    ptrdiff_t *heap_ptr = heap.mutable_data();
+    ptrdiff_t *back_ptr = back.mutable_data();
+    double *dem_ptr = dem.mutable_data();
+    uint8_t *bc_ptr = bc.mutable_data();
+
+    std::array<ptrdiff_t, 2> dims_array = {std::get<0>(dims), std::get<1>(dims)};
+    ptrdiff_t *dims_ptr = dims_array.data();
+    return priority_flood_f64(output_ptr, stack_ptr, heap_ptr, back_ptr,
+                              dem_ptr, bc_ptr, epsilon, dims_ptr);
 }
 
 // wrap_identifyflats:
@@ -284,6 +342,8 @@ void wrap_hillshade_fused(py::array_t<float> output,
 PYBIND11_MODULE(_grid, m) {
     m.def("fillsinks", &wrap_fillsinks);
     m.def("fillsinks_hybrid", &wrap_fillsinks_hybrid);
+    m.def("priority_flood_f32", &wrap_priority_flood_f32);
+    m.def("priority_flood_f64", &wrap_priority_flood_f64);
     m.def("identifyflats", &wrap_identifyflats);
     m.def("excesstopography_fsm2d", &wrap_excesstopography_fsm2d);
     m.def("excesstopography_fmm2d", &wrap_excesstopography_fmm2d);
