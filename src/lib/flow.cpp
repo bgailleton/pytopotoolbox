@@ -219,12 +219,35 @@ void wrap_flow_routing_mfd_freeman_weights_f64(py::array_t<float> weight,
       cellsize, min_slope, exponent, dims, order);
 }
 
+ptrdiff_t wrap_flow_routing_edgelist(py::array_t<ptrdiff_t> source,
+                                     py::array_t<ptrdiff_t> target,
+                                     py::array_t<float> sorted_weight,
+                                     py::array_t<ptrdiff_t> node,
+                                     py::array_t<uint8_t> direction,
+                                     py::array_t<float> weight,
+                                     py::array_t<ptrdiff_t> weightscan) {
+  int order = direction.flags() & py::array::c_style ? 1 : 0;
+  ptrdiff_t dims[2] = {direction.shape(0), direction.shape(1)};
+  // Reverse the dimensions if in row-major order
+  if (order) {
+    dims[0] = direction.shape(1);
+    dims[1] = direction.shape(0);
+  }
+
+  return flow_routing_edgelist(
+      source.mutable_data(), target.mutable_data(),
+      sorted_weight.mutable_data(), node.mutable_data(), node.size(),
+      direction.mutable_data(), weight.mutable_data(),
+      weightscan.mutable_data(), dims, order);
+}
+
 PYBIND11_MODULE(_flow, m) {
   m.def("edgeset_count", &wrap_edgeset_count);
   m.def("edgeset_scan", &wrap_edgeset_scan);
   m.def("edgeset_count_merged", &wrap_edgeset_count_merged);
   m.def("edgeset_merge", &wrap_edgeset_merge);
   m.def("flow_routing_tsort", &wrap_flow_routing_tsort);
+  m.def("flow_routing_edgelist", &wrap_flow_routing_edgelist);
   m.def("flow_routing_d8_directions", &wrap_flow_routing_d8_directions);
   m.def("flow_routing_d8_weights", &wrap_flow_routing_d8_weights);
   m.def("resolve_flats_lcat", &wrap_resolve_flats_lcat);

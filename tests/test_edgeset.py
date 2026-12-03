@@ -187,3 +187,24 @@ def test_edgelist_max(dem, edgeset1):
     idx64 = np.full(z.size, -1, dtype=np.int64)
     tt3._stream.edgelist_max_f64(output64, idx64, drop.astype(np.float64), source)
     assert np.array_equal(idx64, idx)
+
+def test_flow_routing_edgelist(dem, edgeset1):
+    (stream, source, target, sweight) = edgeset1.tsort()
+
+    # Pixels sorted by decreasing elevation are in topological order
+    node = np.argsort(-dem.z, axis=None)
+
+    c = edgeset1.count
+    lsource = np.zeros(c, dtype=np.int64)
+    ltarget = np.zeros(c, dtype=np.int64)
+    lweight = np.zeros(c, dtype=np.float32)
+    n = tt3._flow.flow_routing_edgelist(lsource, ltarget, lweight, node,
+                                        edgeset1.directions, edgeset1.weights,
+                                        edgeset1.scan)
+    assert n == c
+
+    acc = np.ones(edgeset1.shape, dtype=np.float32)
+    lacc = np.ones(edgeset1.shape, dtype=np.float32)
+    tt3._stream.traverse_down_f32_add_mul(acc, sweight, source, target)
+    tt3._stream.traverse_down_f32_add_mul(lacc, lweight, lsource, ltarget)
+    assert np.allclose(acc, lacc)

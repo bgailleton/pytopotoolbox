@@ -12,7 +12,6 @@ from . import _grid  # type:ignore
 from . import _flow  # type:ignore
 from . import _stream  # type:ignore
 from .grid_object import GridObject
-from .flow_object import EdgeSet
 
 # exposing function as string dictionary
 funcdict = {
@@ -264,28 +263,33 @@ def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
 
     nodata = bcs == 0
     outlet = np.isin(bcs, (3, 4, 5))
-    receiver = np.isin(bcs, (1, 3, 4, 5, 6, 7))
-    giver = np.isin(bcs, (1, 3, 6, 7, 8)) & ~outlet
-    active = ~(nodata | outlet)
+    inactive = nodata | outlet
+
+    seeds = outlet.astype(np.uint8)
+    receiver = np.isin(bcs, (1, 3, 4, 5, 6, 7)).astype(np.uint8).reshape(shape)
+    giver = (np.isin(bcs, (1, 3, 6, 7, 8)) & ~outlet).reshape(shape)
+    qvol_p = np.where(inactive, 0.0, precipitations * dx**2)
 
     heap = np.zeros(z.size, dtype=np.int64)
     back = np.zeros(z.size, dtype=np.int64)
+    stack = np.zeros(z.size, dtype=np.int64)
 
     zw = z + hw
     for _ in range(n_iterations):
         (qvol_i, qvol_o, _, _) = _graphflood_ttb_discharge(
-            zw, z, nodata, outlet, receiver, giver, precipitations, manning,
-            shape, dx, epsilon, heap, back)
+            zw, z, nodata, inactive, seeds, receiver, giver, qvol_p, manning,
+            shape, dx, epsilon, heap, back, stack)
 
-        zw[active] = np.maximum(
-            z[active], zw[active] + dt * (qvol_i - qvol_o)[active] / dx**2)
+        zw[~inactive] = np.maximum(
+            z[~inactive],
+            zw[~inactive] + dt * (qvol_i - qvol_o)[~inactive] / dx**2)
 
     hw[:] = np.maximum(0.0, zw - z)
 
     zw = z + hw
     (qvol_i, qvol_o, sw, width) = _graphflood_ttb_discharge(
-        zw, z, nodata, outlet, receiver, giver, precipitations, manning,
-        shape, dx, epsilon, heap, back)
+        zw, z, nodata, inactive, seeds, receiver, giver, qvol_p, manning,
+        shape, dx, epsilon, heap, back, stack)
 
     qo = qvol_o / width
     depth = zw - z
@@ -294,9 +298,9 @@ def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
     return (qvol_i, qvol_o, qo, u, sw)
 
 
-def _graphflood_ttb_discharge(zw, z, nodata, outlet, receiver, giver,
-                              precipitations, manning, shape, dx, epsilon,
-                              heap, back):
+def _graphflood_ttb_discharge(zw, z, nodata, inactive, seeds, receiver, giver,
+                              qvol_p, manning, shape, dx, epsilon,
+                              heap, back, stack):
     """Fill the water surface and compute the discharges of one
     graphflood iteration.
 
@@ -308,37 +312,45 @@ def _graphflood_ttb_discharge(zw, z, nodata, outlet, receiver, giver,
         Input and output discharges, water surface slope and flow width.
     """
     filled = np.zeros_like(zw)
-    _grid.priority_flood_f64(filled, None, heap, back,
-                             np.where(nodata, np.nan, zw),
-                             outlet.astype(np.uint8), epsilon,
-                             (shape[1], shape[0]))
+    node_count = _grid.priority_flood_f64(filled, stack, heap, back,
+                                          np.where(nodata, np.nan, zw),
+                                          seeds, epsilon,
+                                          (shape[1], shape[0]))
     zw[~nodata] = filled[~nodata]
 
     filled = filled.reshape(shape)
     directions = np.zeros(shape, dtype=np.uint8)
     _flow.flow_routing_mfd_directions_f64(directions, filled)
-    _flow.edgeset_mask_targets(directions,
-                               receiver.astype(np.uint8).reshape(shape))
-    directions[~giver.reshape(shape)] = 0
+    _flow.edgeset_mask_targets(directions, receiver)
+    directions[~giver] = 0
 
     scan = np.zeros(shape, dtype=np.int64)
     count = _flow.edgeset_scan(scan, directions)
     weights = np.zeros(count, dtype=np.float32)
     _flow.flow_routing_mfd_weights_f64(weights, directions, filled, dx, 1e-8)
 
-    (_, source, target, fraction) = EdgeSet(directions, scan, weights).tsort()
+    # The reversed stack of the priority flood is a topological order
+    # of the filled water surface
+    node = stack[:node_count][::-1].copy()
+    source = np.zeros(count, dtype=np.int64)
+    target = np.zeros(count, dtype=np.int64)
+    fraction = np.zeros(count, dtype=np.float32)
+    count = _flow.flow_routing_edgelist(source, target, fraction, node,
+                                        directions, weights, scan)
+    source = source[:count]
+    target = target[:count]
 
-    qvol_i = np.where(nodata | outlet, 0.0, precipitations * dx**2)
-    _stream.traverse_down_f64_add_mul(qvol_i, fraction.astype(np.float64),
+    qvol_i = qvol_p.copy()
+    _stream.traverse_down_f64_add_mul(qvol_i,
+                                      fraction[:count].astype(np.float64),
                                       source, target)
 
     # Manning's equation uses the steepest water surface slope and
-    # the distance to the corresponding neighbour as flow width
-    source_ij = np.unravel_index(source, shape)
-    target_ij = np.unravel_index(target, shape)
-    diagonal = ((source_ij[0] != target_ij[0])
-                & (source_ij[1] != target_ij[1]))
-    distance = np.where(diagonal, np.sqrt(2) * dx, dx)
+    # the distance to the corresponding neighbour as flow width.
+    # Cardinal neighbours are 1 or shape[1] pixels apart.
+    offset = np.abs(source - target)
+    distance = np.where((offset == 1) | (offset == shape[1]),
+                        dx, np.sqrt(2) * dx)
     slope = np.maximum((zw[source] - zw[target]) / distance, 1e-8)
 
     sw = np.zeros_like(zw)
@@ -350,7 +362,7 @@ def _graphflood_ttb_discharge(zw, z, nodata, outlet, receiver, giver,
 
     depth = np.maximum(zw - z, 0.0)
     qvol_o = width / manning * depth**(5 / 3) * np.sqrt(sw)
-    qvol_o[nodata | outlet] = 0.0
+    qvol_o[inactive] = 0.0
 
     return (qvol_i, qvol_o, sw, width)
 
