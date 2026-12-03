@@ -26,7 +26,8 @@ class GFObject():
         bcs: np.ndarray | GridObject | None = None,
         p: float | np.ndarray | GridObject = 10 * 1e-3 / 3600,
         manning: float | np.ndarray | GridObject = 0.033,
-        backend: str = "legacy"
+        backend: str = "legacy",
+        scheme: str = "explicit"
     ):
         """Initialize flood routing object.
 
@@ -44,6 +45,10 @@ class GFObject():
             "legacy" for the original graphflood implementation or
             "ttb" for the flow routing of libtopotoolbox
             (default: "legacy")
+        scheme : str, optional
+            "explicit" for time stepping or "relax" for the relaxation
+            towards the Manning depth, which requires the "ttb" backend
+            (default: "explicit")
         """
         # Deep copy grid and ensure float64 precision for elevation
         self.grid = deepcopy(grid)
@@ -106,6 +111,7 @@ class GFObject():
             self._manning = np.full_like(self.grid.z, manning)
 
         self.backend = backend
+        self.scheme = scheme
 
         # Placeholder for the results from the model
         self.res: dict = {}
@@ -188,7 +194,8 @@ class GFObject():
             self._manning = np.full_like(self.grid.z, value)
 
     def run_n_iterations(self, dt: float = 1e-3, sfd: bool = False,
-                         d8: bool = True, n_iterations: int = 100):
+                         d8: bool = True, n_iterations: int = 100,
+                         relaxation: float = 0.02, warmup: int = 0):
         """Run graphflood model for n iterations.
 
         Executes the hydrodynamic simulation using the graphflood algorithm.
@@ -204,6 +211,11 @@ class GFObject():
             Use D8 flow routing (default: True)
         n_iterations : int, optional
             Number of simulation iterations (default: 100)
+        relaxation : float, optional
+            Relaxation of the "relax" scheme (default: 0.02)
+        warmup : int, optional
+            Capped iterations run first by the "relax" scheme
+            (default: 0)
         """
         # Run the graphflood simulation with current parameters
         self.res = tgf.run_graphflood(
@@ -216,7 +228,10 @@ class GFObject():
             sfd=sfd,
             d8=d8,
             n_iterations=n_iterations,
-            backend=self.backend)
+            backend=self.backend,
+            scheme=self.scheme,
+            relaxation=relaxation,
+            warmup=warmup)
 
         # Update water height from results and remove from res dict
         if isinstance(self.res['hw'], GridObject):

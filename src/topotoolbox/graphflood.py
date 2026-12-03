@@ -43,6 +43,9 @@ def run_graphflood(
     d8: bool = True,
     n_iterations: int = 100,
     backend: str = "legacy",
+    scheme: str = "explicit",
+    relaxation: float = 0.02,
+    warmup: int = 0,
 ):
     """
     Runs the full graphflood's algorithm as described in Gailleton et al., 2024
@@ -80,6 +83,19 @@ def run_graphflood(
         uses the flow routing of libtopotoolbox, which only supports
         multiple flow directions with D8 neighbours and no periodic
         boundaries. Default is "legacy".
+    scheme : str, optional
+        "explicit" updates the flow depth with the time step `dt`.
+        "relax" moves the flow depth towards the Manning depth of the
+        input discharge at the current water surface slope and
+        ignores `dt`. It requires the "ttb" backend.
+        Default is "explicit".
+    relaxation : float, optional
+        Fraction of the distance to the Manning depth covered at each
+        iteration of the "relax" scheme. Default is 0.02.
+    warmup : int, optional
+        Number of iterations run before `n_iterations` by the "relax"
+        scheme with a relaxation of 0.6 and depths capped at 0.5 m, to
+        wet the hillslopes without overflowing the rivers. Default is 0.
 
     Returns
     -------
@@ -92,7 +108,8 @@ def run_graphflood(
         If the shape of `initial_hw`, `BCs`, `P`, or `manning` does not match
         the shape of the 'grid' GridObject`.
     ValueError
-        If the backend is unknown or does not support the requested options.
+        If the backend or the scheme is unknown or does not support the
+        requested options.
 
     Example
     -------
@@ -197,7 +214,14 @@ def run_graphflood(
     precipitations = precipitations.astype(np.float64)
     manning = manning.astype(np.float64)
 
+    if scheme not in ("explicit", "relax"):
+        raise ValueError(f"Scheme {scheme} is not supported")
+
     if backend == "legacy":
+        if scheme != "explicit":
+            raise ValueError(
+                "The legacy backend only supports the explicit scheme")
+
         _graphflood.graphflood_run_full(
             tz, thw, tbcs, precipitations, manning,
             dim, dt, dx, sfd, d8, n_iterations, 1e-3
@@ -220,7 +244,7 @@ def run_graphflood(
 
         (qvol_i, qvol_o, qo, u, sw) = _graphflood_ttb(
             tz, thw, tbcs, precipitations, manning,
-            grid.shape, dt, dx, n_iterations)
+            grid.shape, dt, dx, n_iterations, scheme, relaxation, warmup)
     else:
         raise ValueError(f"Backend {backend} is not supported")
 
@@ -245,7 +269,8 @@ def run_graphflood(
 
 
 def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
-                    n_iterations, epsilon=1e-3):
+                    n_iterations, scheme="explicit", relaxation=0.02,
+                    warmup=0, epsilon=1e-3):
     """Run graphflood with the flow routing of libtopotoolbox.
 
     All arrays are flattened in row-major order and hw is updated in
@@ -274,15 +299,30 @@ def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
     back = np.zeros(z.size, dtype=np.int64)
     stack = np.zeros(z.size, dtype=np.int64)
 
+    active = ~inactive
+    if scheme == "explicit":
+        warmup = 0
+
     zw = z + hw
-    for _ in range(n_iterations):
-        (qvol_i, qvol_o, _, _) = _graphflood_ttb_discharge(
+    for i in range(warmup + n_iterations):
+        (qvol_i, qvol_o, sw, width) = _graphflood_ttb_discharge(
             zw, z, nodata, inactive, seeds, receiver, giver, qvol_p, manning,
             shape, dx, epsilon, heap, back, stack)
 
-        zw[~inactive] = np.maximum(
-            z[~inactive],
-            zw[~inactive] + dt * (qvol_i - qvol_o)[~inactive] / dx**2)
+        if scheme == "explicit":
+            zw[active] = np.maximum(
+                z[active], zw[active] + dt * (qvol_i - qvol_o)[active] / dx**2)
+            continue
+
+        # Pixels without receivers keep their depth
+        (rate, cap) = (0.6, 0.5) if i < warmup else (relaxation, np.inf)
+        drained = active & (sw > 0)
+        depth = (zw - z)[drained]
+        target = (manning[drained] * qvol_i[drained]
+                  / (width[drained] * np.sqrt(sw[drained])))**(3 / 5)
+        target = np.minimum(target, cap)
+        zw[drained] = z[drained] + np.clip(depth + rate * (target - depth),
+                                           0.0, cap)
 
     hw[:] = np.maximum(0.0, zw - z)
 

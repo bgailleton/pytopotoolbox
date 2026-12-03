@@ -86,8 +86,12 @@ def _generate_south_slopping_GridObj(nrows, ncolumns, cellsize, s0, dtype:'float
 
 
 
-@pytest.mark.parametrize("backend", ["legacy", "ttb"])
-def test_analytical_solution(backend):
+@pytest.mark.parametrize("options", [
+	{"backend": "legacy"},
+	{"backend": "ttb"},
+	{"backend": "ttb", "scheme": "relax"},
+])
+def test_analytical_solution(options):
 	'''
 	tests an analytical solution of graphflood on a small rectangular channel
 	'''
@@ -111,7 +115,7 @@ def test_analytical_solution(backend):
 	hwstar = (manning * qvolin_unit/(cellsize*(s0**0.5)))**(3./5.)
 	
 	# Simulation
-	hw = ttb.run_graphflood(grid, bcs=bcs, dt=dt, p=p, manning=manning, n_iterations=5000, backend=backend)['hw']
+	hw = ttb.run_graphflood(grid, bcs=bcs, dt=dt, p=p, manning=manning, n_iterations=5000, **options)['hw']
 	
 	# Checking if it works within an error margin
 	# Note that I cherry picked these value to be representative of the right solution while minimising the iterations
@@ -185,3 +189,5 @@ def test_ttb_backend_unsupported():
 		ttb.run_graphflood(dem, d8=False, backend="ttb")
 	with pytest.raises(ValueError):
 		ttb.GFObject(dem, backend="ttb").compute_input_qvol_from_area_threshold(1e4)
+	with pytest.raises(ValueError):
+		ttb.run_graphflood(dem, scheme="relax")
