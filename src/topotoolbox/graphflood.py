@@ -8,7 +8,11 @@ import numpy as np
 
 # pylint: disable=no-name-in-module
 from . import _graphflood  # type:ignore
+from . import _grid  # type:ignore
+from . import _flow  # type:ignore
+from . import _stream  # type:ignore
 from .grid_object import GridObject
+from .flow_object import EdgeSet
 
 # exposing function as string dictionary
 funcdict = {
@@ -39,6 +43,7 @@ def run_graphflood(
     sfd: bool = False,
     d8: bool = True,
     n_iterations: int = 100,
+    backend: str = "legacy",
 ):
     """
     Runs the full graphflood's algorithm as described in Gailleton et al., 2024
@@ -71,6 +76,11 @@ def run_graphflood(
         True to include diagonal paths. Default is `True`.
     N_iterations : int, optional
         Number of iterations for the simulation. Default is 100.
+    backend : str, optional
+        "legacy" uses the original graphflood implementation. "ttb"
+        uses the flow routing of libtopotoolbox, which only supports
+        multiple flow directions with D8 neighbours and no periodic
+        boundaries. Default is "legacy".
 
     Returns
     -------
@@ -82,6 +92,8 @@ def run_graphflood(
     RuntimeError
         If the shape of `initial_hw`, `BCs`, `P`, or `manning` does not match
         the shape of the 'grid' GridObject`.
+    ValueError
+        If the backend is unknown or does not support the requested options.
 
     Example
     -------
@@ -186,21 +198,32 @@ def run_graphflood(
     precipitations = precipitations.astype(np.float64)
     manning = manning.astype(np.float64)
 
-    _graphflood.graphflood_run_full(
-        tz, thw, tbcs, precipitations, manning,
-        dim, dt, dx, sfd, d8, n_iterations, 1e-3
-    )
+    if backend == "legacy":
+        _graphflood.graphflood_run_full(
+            tz, thw, tbcs, precipitations, manning,
+            dim, dt, dx, sfd, d8, n_iterations, 1e-3
+        )
 
 
-    qvol_i = np.zeros_like(thw)
-    qvol_o = np.zeros_like(thw)
-    qo = np.zeros_like(thw)
-    u = np.zeros_like(thw)
-    sw = np.zeros_like(thw)
+        qvol_i = np.zeros_like(thw)
+        qvol_o = np.zeros_like(thw)
+        qo = np.zeros_like(thw)
+        u = np.zeros_like(thw)
+        sw = np.zeros_like(thw)
 
-    _graphflood.graphflood_metrics(
-        tz, thw, tbcs, precipitations, manning,
-        qvol_i, qvol_o, qo, u, sw, dim, dx, d8, 1e-3 )
+        _graphflood.graphflood_metrics(
+            tz, thw, tbcs, precipitations, manning,
+            qvol_i, qvol_o, qo, u, sw, dim, dx, d8, 1e-3 )
+    elif backend == "ttb":
+        if sfd or not d8:
+            raise ValueError(
+                "The ttb backend only supports MFD routing with D8 neighbours")
+
+        (qvol_i, qvol_o, qo, u, sw) = _graphflood_ttb(
+            tz, thw, tbcs, precipitations, manning,
+            grid.shape, dt, dx, n_iterations)
+    else:
+        raise ValueError(f"Backend {backend} is not supported")
 
 
     res = {}
@@ -220,6 +243,116 @@ def run_graphflood(
     res['Sw'] = deepcopy(resw)
 
     return res
+
+
+def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
+                    n_iterations, epsilon=1e-3):
+    """Run graphflood with the flow routing of libtopotoolbox.
+
+    All arrays are flattened in row-major order and hw is updated in
+    place. The boundary codes are those of the legacy backend.
+
+    Returns
+    -------
+    tuple of np.ndarray
+        Input and output discharges, discharge per unit width, flow
+        velocity and water surface slope for the final water depth.
+    """
+    if np.any(bcs == 9):
+        raise ValueError(
+            "Periodic boundaries are not supported by the ttb backend")
+
+    nodata = bcs == 0
+    outlet = np.isin(bcs, (3, 4, 5))
+    receiver = np.isin(bcs, (1, 3, 4, 5, 6, 7))
+    giver = np.isin(bcs, (1, 3, 6, 7, 8)) & ~outlet
+    active = ~(nodata | outlet)
+
+    heap = np.zeros(z.size, dtype=np.int64)
+    back = np.zeros(z.size, dtype=np.int64)
+
+    zw = z + hw
+    for _ in range(n_iterations):
+        (qvol_i, qvol_o, _, _) = _graphflood_ttb_discharge(
+            zw, z, nodata, outlet, receiver, giver, precipitations, manning,
+            shape, dx, epsilon, heap, back)
+
+        zw[active] = np.maximum(
+            z[active], zw[active] + dt * (qvol_i - qvol_o)[active] / dx**2)
+
+    hw[:] = np.maximum(0.0, zw - z)
+
+    zw = z + hw
+    (qvol_i, qvol_o, sw, width) = _graphflood_ttb_discharge(
+        zw, z, nodata, outlet, receiver, giver, precipitations, manning,
+        shape, dx, epsilon, heap, back)
+
+    qo = qvol_o / width
+    depth = zw - z
+    u = np.divide(qo, depth, out=np.zeros_like(qo), where=depth > 0)
+
+    return (qvol_i, qvol_o, qo, u, sw)
+
+
+def _graphflood_ttb_discharge(zw, z, nodata, outlet, receiver, giver,
+                              precipitations, manning, shape, dx, epsilon,
+                              heap, back):
+    """Fill the water surface and compute the discharges of one
+    graphflood iteration.
+
+    zw is replaced by the filled water surface.
+
+    Returns
+    -------
+    tuple of np.ndarray
+        Input and output discharges, water surface slope and flow width.
+    """
+    filled = np.zeros_like(zw)
+    _grid.priority_flood_f64(filled, None, heap, back,
+                             np.where(nodata, np.nan, zw),
+                             outlet.astype(np.uint8), epsilon,
+                             (shape[1], shape[0]))
+    zw[~nodata] = filled[~nodata]
+
+    filled = filled.reshape(shape)
+    directions = np.zeros(shape, dtype=np.uint8)
+    _flow.flow_routing_mfd_directions_f64(directions, filled)
+    _flow.edgeset_mask_targets(directions,
+                               receiver.astype(np.uint8).reshape(shape))
+    directions[~giver.reshape(shape)] = 0
+
+    scan = np.zeros(shape, dtype=np.int64)
+    count = _flow.edgeset_scan(scan, directions)
+    weights = np.zeros(count, dtype=np.float32)
+    _flow.flow_routing_mfd_weights_f64(weights, directions, filled, dx, 1e-8)
+
+    (_, source, target, fraction) = EdgeSet(directions, scan, weights).tsort()
+
+    qvol_i = np.where(nodata | outlet, 0.0, precipitations * dx**2)
+    _stream.traverse_down_f64_add_mul(qvol_i, fraction.astype(np.float64),
+                                      source, target)
+
+    # Manning's equation uses the steepest water surface slope and
+    # the distance to the corresponding neighbour as flow width
+    source_ij = np.unravel_index(source, shape)
+    target_ij = np.unravel_index(target, shape)
+    diagonal = ((source_ij[0] != target_ij[0])
+                & (source_ij[1] != target_ij[1]))
+    distance = np.where(diagonal, np.sqrt(2) * dx, dx)
+    slope = np.maximum((zw[source] - zw[target]) / distance, 1e-8)
+
+    sw = np.zeros_like(zw)
+    idx = np.full(zw.size, -1, dtype=np.int64)
+    _stream.edgelist_max_f64(sw, idx, slope, source)
+
+    width = np.full_like(zw, dx)
+    width[idx >= 0] = distance[idx[idx >= 0]]
+
+    depth = np.maximum(zw - z, 0.0)
+    qvol_o = width / manning * depth**(5 / 3) * np.sqrt(sw)
+    qvol_o[nodata | outlet] = 0.0
+
+    return (qvol_i, qvol_o, sw, width)
 
 
 def run_graphflood_dynamic_graph(

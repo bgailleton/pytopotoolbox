@@ -86,7 +86,8 @@ def _generate_south_slopping_GridObj(nrows, ncolumns, cellsize, s0, dtype:'float
 
 
 
-def test_analytical_solution():
+@pytest.mark.parametrize("backend", ["legacy", "ttb"])
+def test_analytical_solution(backend):
 	'''
 	tests an analytical solution of graphflood on a small rectangular channel
 	'''
@@ -110,7 +111,7 @@ def test_analytical_solution():
 	hwstar = (manning * qvolin_unit/(cellsize*(s0**0.5)))**(3./5.)
 	
 	# Simulation
-	hw = ttb.run_graphflood(grid, bcs=bcs, dt=dt, p=p, manning=manning, n_iterations=5000)['hw']
+	hw = ttb.run_graphflood(grid, bcs=bcs, dt=dt, p=p, manning=manning, n_iterations=5000, backend=backend)['hw']
 	
 	# Checking if it works within an error margin
 	# Note that I cherry picked these value to be representative of the right solution while minimising the iterations
@@ -157,3 +158,30 @@ def test_graphflood_object():
 	tval = gf.get_sw()
 	tval = gf.compute_tau()
 	tval = gf.get_convergence_metrics()
+
+
+def test_ttb_backend_metrics():
+	'''
+	Without iterations, both backends only route the precipitation over the
+	initial water depth and should give the same discharges
+	'''
+	dem = ttb.gen_random(rows=64, columns=96, seed=3)
+	legacy = ttb.run_graphflood(dem, n_iterations=0)
+	new = ttb.run_graphflood(dem, n_iterations=0, backend="ttb")
+
+	for key in ["Qi", "Qo", "qo", "u", "Sw"]:
+		assert np.allclose(new[key].z, legacy[key].z, rtol=1e-4, atol=1e-10)
+
+
+def test_ttb_backend_unsupported():
+	'''
+	Options of the legacy backend that the ttb backend does not support
+	'''
+	dem = ttb.gen_random(rows=16, columns=16, seed=3)
+
+	with pytest.raises(ValueError):
+		ttb.run_graphflood(dem, sfd=True, backend="ttb")
+	with pytest.raises(ValueError):
+		ttb.run_graphflood(dem, d8=False, backend="ttb")
+	with pytest.raises(ValueError):
+		ttb.GFObject(dem, backend="ttb").compute_input_qvol_from_area_threshold(1e4)

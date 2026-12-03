@@ -25,7 +25,8 @@ class GFObject():
         grid: GridObject,
         bcs: np.ndarray | GridObject | None = None,
         p: float | np.ndarray | GridObject = 10 * 1e-3 / 3600,
-        manning: float | np.ndarray | GridObject = 0.033
+        manning: float | np.ndarray | GridObject = 0.033,
+        backend: str = "legacy"
     ):
         """Initialize flood routing object.
 
@@ -39,6 +40,10 @@ class GFObject():
             Precipitation rate [m/s] (default: 10mm/h)
         manning : float or ndarray or GridObject, optional
             Manning roughness coefficient (default: 0.033)
+        backend : str, optional
+            "legacy" for the original graphflood implementation or
+            "ttb" for the flow routing of libtopotoolbox
+            (default: "legacy")
         """
         # Deep copy grid and ensure float64 precision for elevation
         self.grid = deepcopy(grid)
@@ -99,6 +104,8 @@ class GFObject():
         else:
             # Uniform Manning coefficient across grid
             self._manning = np.full_like(self.grid.z, manning)
+
+        self.backend = backend
 
         # Placeholder for the results from the model
         self.res: dict = {}
@@ -208,7 +215,8 @@ class GFObject():
             manning=self._manning,
             sfd=sfd,
             d8=d8,
-            n_iterations=n_iterations)
+            n_iterations=n_iterations,
+            backend=self.backend)
 
         # Update water height from results and remove from res dict
         if isinstance(self.res['hw'], GridObject):
@@ -236,7 +244,15 @@ class GFObject():
             Use D8 flow routing (default: True)
         n_iterations : int, optional
             Number of simulation iterations (default: 100)
+
+        Raises
+        ------
+        ValueError
+            If the backend is not "legacy"
         """
+        if self.backend != "legacy":
+            raise ValueError("The dynamic graph requires the legacy backend")
+
         # Run the dynamic graph graphflood simulation with current parameters
         self.res = tgf.run_graphflood_dynamic_graph(
             self.grid,
@@ -278,7 +294,16 @@ class GFObject():
         -------
         GridObject
             Grid object with computed input discharge array [m³/s]
+
+        Raises
+        ------
+        ValueError
+            If the backend is not "legacy"
         """
+        if self.backend != "legacy":
+            raise ValueError("compute_input_qvol_from_area_threshold "
+                             "requires the legacy backend")
+
         return tgf.compute_input_qvol_from_area_threshold(
             self.grid,
             area_threshold=area_threshold,
