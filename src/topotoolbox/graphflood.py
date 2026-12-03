@@ -46,6 +46,7 @@ def run_graphflood(
     scheme: str = "explicit",
     relaxation: float = 0.02,
     warmup: int = 0,
+    solver: str = "local",
 ):
     """
     Runs the full graphflood's algorithm as described in Gailleton et al., 2024
@@ -96,6 +97,12 @@ def run_graphflood(
         Number of iterations run before `n_iterations` by the "relax"
         scheme with a relaxation of 0.6 and depths capped at 0.5 m, to
         wet the hillslopes without overflowing the rivers. Default is 0.
+    solver : str, optional
+        How the "relax" scheme computes the Manning depth. "local" uses
+        the slope of the current water surface. "bottom_up" solves the
+        depths from the outlets upstream along the steepest receivers,
+        with the slope to the depth already solved downstream.
+        Default is "local".
 
     Returns
     -------
@@ -216,6 +223,8 @@ def run_graphflood(
 
     if scheme not in ("explicit", "relax"):
         raise ValueError(f"Scheme {scheme} is not supported")
+    if solver not in ("local", "bottom_up"):
+        raise ValueError(f"Solver {solver} is not supported")
 
     if backend == "legacy":
         if scheme != "explicit":
@@ -244,7 +253,8 @@ def run_graphflood(
 
         (qvol_i, qvol_o, qo, u, sw) = _graphflood_ttb(
             tz, thw, tbcs, precipitations, manning,
-            grid.shape, dt, dx, n_iterations, scheme, relaxation, warmup)
+            grid.shape, dt, dx, n_iterations, scheme, relaxation, warmup,
+            solver)
     else:
         raise ValueError(f"Backend {backend} is not supported")
 
@@ -270,7 +280,7 @@ def run_graphflood(
 
 def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
                     n_iterations, scheme="explicit", relaxation=0.02,
-                    warmup=0, epsilon=1e-3):
+                    warmup=0, solver="local", epsilon=1e-3):
     """Run graphflood with the flow routing of libtopotoolbox.
 
     All arrays are flattened in row-major order and hw is updated in
@@ -305,7 +315,7 @@ def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
 
     zw = z + hw
     for i in range(warmup + n_iterations):
-        (qvol_i, qvol_o, sw, width) = _graphflood_ttb_discharge(
+        (qvol_i, qvol_o, sw, width, steepest, node) = _graphflood_ttb_discharge(
             zw, z, nodata, inactive, seeds, receiver, giver, qvol_p, manning,
             shape, dx, epsilon, heap, back, stack)
 
@@ -316,18 +326,26 @@ def _graphflood_ttb(z, hw, bcs, precipitations, manning, shape, dt, dx,
 
         # Pixels without receivers keep their depth
         (rate, cap) = (0.6, 0.5) if i < warmup else (relaxation, np.inf)
-        drained = active & (sw > 0)
-        depth = (zw - z)[drained]
-        target = (manning[drained] * qvol_i[drained]
-                  / (width[drained] * np.sqrt(sw[drained])))**(3 / 5)
+        drained = active & (steepest >= 0)
+        depth = zw - z
+        if solver == "bottom_up" and i >= warmup:
+            target = depth.copy()
+            _graphflood.graphflood_bottom_up_depth(
+                target, node[::-1].copy(), steepest, width, width, z, qvol_i,
+                manning)
+            target = target[drained]
+        else:
+            target = (manning[drained] * qvol_i[drained]
+                      / (width[drained] * np.sqrt(sw[drained])))**(3 / 5)
         target = np.minimum(target, cap)
+        depth = depth[drained]
         zw[drained] = z[drained] + np.clip(depth + rate * (target - depth),
                                            0.0, cap)
 
     hw[:] = np.maximum(0.0, zw - z)
 
     zw = z + hw
-    (qvol_i, qvol_o, sw, width) = _graphflood_ttb_discharge(
+    (qvol_i, qvol_o, sw, width, _, _) = _graphflood_ttb_discharge(
         zw, z, nodata, inactive, seeds, receiver, giver, qvol_p, manning,
         shape, dx, epsilon, heap, back, stack)
 
@@ -349,7 +367,9 @@ def _graphflood_ttb_discharge(zw, z, nodata, inactive, seeds, receiver, giver,
     Returns
     -------
     tuple of np.ndarray
-        Input and output discharges, water surface slope and flow width.
+        Input and output discharges, water surface slope, flow width,
+        steepest receiver (-1 if none) and the topological order of the
+        pixels, donors first.
     """
     filled = np.zeros_like(zw)
     node_count = _grid.priority_flood_f64(filled, stack, heap, back,
@@ -399,12 +419,13 @@ def _graphflood_ttb_discharge(zw, z, nodata, inactive, seeds, receiver, giver,
 
     width = np.full_like(zw, dx)
     width[idx >= 0] = distance[idx[idx >= 0]]
+    steepest = np.where(idx >= 0, target[idx], -1)
 
     depth = np.maximum(zw - z, 0.0)
     qvol_o = width / manning * depth**(5 / 3) * np.sqrt(sw)
     qvol_o[inactive] = 0.0
 
-    return (qvol_i, qvol_o, sw, width)
+    return (qvol_i, qvol_o, sw, width, steepest, node)
 
 
 def run_graphflood_dynamic_graph(

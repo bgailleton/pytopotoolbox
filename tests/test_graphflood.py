@@ -90,6 +90,7 @@ def _generate_south_slopping_GridObj(nrows, ncolumns, cellsize, s0, dtype:'float
 	{"backend": "legacy"},
 	{"backend": "ttb"},
 	{"backend": "ttb", "scheme": "relax"},
+	{"backend": "ttb", "scheme": "relax", "solver": "bottom_up"},
 ])
 def test_analytical_solution(options):
 	'''

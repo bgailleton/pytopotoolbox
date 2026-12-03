@@ -195,7 +195,8 @@ class GFObject():
 
     def run_n_iterations(self, dt: float = 1e-3, sfd: bool = False,
                          d8: bool = True, n_iterations: int = 100,
-                         relaxation: float = 0.02, warmup: int = 0):
+                         relaxation: float = 0.02, warmup: int = 0,
+                         solver: str = "local"):
         """Run graphflood model for n iterations.
 
         Executes the hydrodynamic simulation using the graphflood algorithm.
@@ -216,6 +217,9 @@ class GFObject():
         warmup : int, optional
             Capped iterations run first by the "relax" scheme
             (default: 0)
+        solver : str, optional
+            "local" or "bottom_up" Manning depth of the "relax" scheme
+            (default: "local")
         """
         # Run the graphflood simulation with current parameters
         self.res = tgf.run_graphflood(
@@ -231,7 +235,8 @@ class GFObject():
             backend=self.backend,
             scheme=self.scheme,
             relaxation=relaxation,
-            warmup=warmup)
+            warmup=warmup,
+            solver=solver)
 
         # Update water height from results and remove from res dict
         if isinstance(self.res['hw'], GridObject):

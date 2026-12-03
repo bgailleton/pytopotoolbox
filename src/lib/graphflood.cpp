@@ -264,6 +264,44 @@ void wrap_compute_input_Qw_from_area_threshold(
 }
 
 
+/*
+Solves the flow depth carrying the input discharge along a single
+receiver per node, from the outlets upstream
+
+depth:     1D numpy array (n nodes) of flow depth, updated in place (type np.float64)
+node:      1D numpy array of the nodes in solving order, receivers first (type np.int64)
+receiver:  1D numpy array (n nodes) of receivers, -1 for none (type np.int64)
+distance:  1D numpy array (n nodes) of distance to the receiver (type np.float64)
+width:     1D numpy array (n nodes) of flow width (type np.float64)
+dem:       1D numpy array (n nodes) of topography (type np.float64)
+discharge: 1D numpy array (n nodes) of input discharge (type np.float64)
+manning:   1D numpy array (n nodes) of friction coefficient (type np.float64)
+*/
+void wrap_graphflood_bottom_up_depth(
+    py::array_t<double>    depth,
+    py::array_t<ptrdiff_t> node,
+    py::array_t<ptrdiff_t> receiver,
+    py::array_t<double>    distance,
+    py::array_t<double>    width,
+    py::array_t<double>    dem,
+    py::array_t<double>    discharge,
+    py::array_t<double>    manning
+    ){
+
+    // numpy arrays to pointers
+    double*    depth_ptr     = depth.mutable_data()     ;
+    ptrdiff_t* node_ptr      = node.mutable_data()      ;
+    ptrdiff_t* receiver_ptr  = receiver.mutable_data()  ;
+    double*    distance_ptr  = distance.mutable_data()  ;
+    double*    width_ptr     = width.mutable_data()     ;
+    double*    dem_ptr       = dem.mutable_data()       ;
+    double*    discharge_ptr = discharge.mutable_data() ;
+    double*    manning_ptr   = manning.mutable_data()   ;
+
+    // calling the C function
+    graphflood_bottom_up_depth(depth_ptr, node_ptr, node.size(), receiver_ptr, distance_ptr, width_ptr, dem_ptr, discharge_ptr, manning_ptr);
+}
+
 // Make wrap_funcname() function available as grid_funcname() to be used by
 // by functions in the pytopotoolbox package
 
@@ -276,5 +314,6 @@ PYBIND11_MODULE(_graphflood, m) {
     m.def("compute_priority_flood", &wrap_compute_priority_flood);
     m.def("compute_drainage_area_single_flow", &wrap_compute_drainage_area_single_flow);
     m.def("compute_input_qvol_from_area_threshold", &wrap_compute_input_Qw_from_area_threshold);
+    m.def("graphflood_bottom_up_depth", &wrap_graphflood_bottom_up_depth);
 
 }
